@@ -3,26 +3,71 @@ name: Build NEXUS CC CHECKER APK
 on:
   workflow_dispatch:
   push:
-    branches: [ main, master ]
+    branches: [main, master]
 
 permissions:
   contents: read
 
 jobs:
   build:
+    name: Build Android APK
     runs-on: ubuntu-latest
     steps:
-      - name: Checkout
+      - name: Checkout repository
         uses: actions/checkout@v4
 
+      # Find the Android project whether it is at repository root, in a
+      # subfolder, or packaged inside a committed ZIP archive.
+      - name: Locate Android project
+        id: project
+        shell: bash
+        run: |
+          set -euo pipefail
+          find_settings() {
+            find "$1" -type f \\
+              \( -name settings.gradle.kts -o -name settings.gradle \) \\
+              -not -path '*/.git/*' -not -path '*/.gradle/*' \\
+              -print -quit 2>/dev/null || true
+          }
+
+          SETTINGS="$(find_settings "$GITHUB_WORKSPACE")"
+          if [[ -z "$SETTINGS" ]]; then
+            EXTRACT_ROOT="$RUNNER_TEMP/nexus-android-project"
+            mkdir -p "$EXTRACT_ROOT"
+            while IFS= read -r -d '' ARCHIVE; do
+              DEST="$EXTRACT_ROOT/$(basename "$ARCHIVE" .zip)"
+              mkdir -p "$DEST"
+              unzip -oq "$ARCHIVE" -d "$DEST"
+              SETTINGS="$(find_settings "$DEST")"
+              if [[ -n "$SETTINGS" ]]; then
+                break
+              fi
+            done < <(find "$GITHUB_WORKSPACE" -type f -iname '*.zip' -not -path '*/.git/*' -print0)
+          fi
+
+          if [[ -z "$SETTINGS" ]]; then
+            echo 'ERROR: settings.gradle(.kts) was not found in the repository or ZIP archives.' >&2
+            find "$GITHUB_WORKSPACE" -maxdepth 5 -type f | sort | head -200 >&2 || true
+            exit 1
+          fi
+
+          PROJECT_DIR="$(dirname "$SETTINGS")"
+          if [[ ! -f "$PROJECT_DIR/app/build.gradle.kts" && ! -f "$PROJECT_DIR/app/build.gradle" ]]; then
+            echo "ERROR: Android app module not found under $PROJECT_DIR" >&2
+            exit 1
+          fi
+          echo "project_dir=$PROJECT_DIR" >> "$GITHUB_OUTPUT"
+          echo "Android project: $PROJECT_DIR"
+
       - name: Set up JDK 17
-        uses: actions/setup-java@v4
+        uses: actions/setup-java@v5
         with:
           distribution: temurin
           java-version: '17'
-          cache: gradle
+          # Do not enable setup-java's Gradle cache here: it fails when the
+          # Gradle build files are nested or supplied inside a ZIP archive.
 
-      - name: Install Android SDK packages
+      - name: Set up Android SDK
         uses: android-actions/setup-android@v3
         with:
           packages: |
@@ -30,37 +75,44 @@ jobs:
             platforms;android-35
             build-tools;35.0.0
 
-      - name: Verify Android SDK and write local.properties
+      - name: Verify Android SDK
         shell: bash
+        env:
+          PROJECT_DIR: ${{ steps.project.outputs.project_dir }}
         run: |
           set -euo pipefail
-          if [[ -z "${ANDROID_HOME:-}" ]]; then
-            echo "ANDROID_HOME is not set by setup-android." >&2
-            exit 1
-          fi
-          if [[ ! -d "$ANDROID_HOME" ]]; then
-            echo "Android SDK directory does not exist: $ANDROID_HOME" >&2
-            exit 1
-          fi
+          test -n "${ANDROID_HOME:-}"
+          test -d "$ANDROID_HOME"
           sdkmanager --list_installed
-          printf 'sdk.dir=%s\n' "$ANDROID_HOME" > local.properties
-          cat local.properties
+          printf 'sdk.dir=%s\n' "$ANDROID_HOME" > "$PROJECT_DIR/local.properties"
 
-      - name: Set up Gradle 8.11.1
+      - name: Set up Gradle
         uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: '8.11.1'
 
       - name: Build debug APK
-        run: gradle --no-daemon --stacktrace --max-workers=2 assembleDebug
-
-      - name: Verify APK exists
         shell: bash
-        run: test -s app/build/outputs/apk/debug/app-debug.apk
+        env:
+          PROJECT_DIR: ${{ steps.project.outputs.project_dir }}
+        run: |
+          set -euo pipefail
+          gradle -p "$PROJECT_DIR" --no-daemon --stacktrace --max-workers=2 :app:assembleDebug
+
+      - name: Verify APK
+        shell: bash
+        env:
+          PROJECT_DIR: ${{ steps.project.outputs.project_dir }}
+        run: |
+          set -euo pipefail
+          APK="$PROJECT_DIR/app/build/outputs/apk/debug/app-debug.apk"
+          test -s "$APK"
+          ls -lh "$APK"
 
       - name: Upload APK
         uses: actions/upload-artifact@v4
         with:
           name: NEXUS-CC-CHECKER-debug
-          path: app/build/outputs/apk/debug/app-debug.apk
+          path: ${{ steps.project.outputs.project_dir }}/app/build/outputs/apk/debug/app-debug.apk
           if-no-files-found: error
+          retention-days: 14
