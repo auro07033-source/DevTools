@@ -8,16 +8,20 @@ on:
 permissions:
   contents: read
 
+concurrency:
+  group: nexus-host-apk-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   build:
-    name: Build NEXUS HOST APK
+    name: Build NEXUS HOST debug APK
     runs-on: ubuntu-latest
+    timeout-minutes: 45
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
 
       - name: Locate or extract Android project
-        id: locate
         shell: bash
         run: |
           set -euo pipefail
@@ -36,21 +40,21 @@ jobs:
             while IFS= read -r -d '' ARCHIVE; do
               DEST="$EXTRACT_ROOT/$(basename "$ARCHIVE" .zip)"
               mkdir -p "$DEST"
-              echo "Extracting $ARCHIVE"
+              echo "Extracting Android project from: $ARCHIVE"
               unzip -oq "$ARCHIVE" -d "$DEST"
               SETTINGS="$(find_settings "$DEST")"
-              [[ -n "$SETTINGS" ]] && break
+              if [[ -n "$SETTINGS" ]]; then break; fi
             done < <(find "$GITHUB_WORKSPACE" -type f -iname '*.zip' -not -path '*/.git/*' -print0)
           fi
 
           if [[ -z "$SETTINGS" ]]; then
-            echo 'ERROR: settings.gradle(.kts) not found in repository or ZIP archives.' >&2
+            echo 'ERROR: settings.gradle(.kts) was not found in the repository or its ZIP archives.' >&2
             find "$GITHUB_WORKSPACE" -maxdepth 5 -type f | head -200 >&2 || true
             exit 1
           fi
 
           PROJECT_DIR="$(dirname "$SETTINGS")"
-          echo "Using Android project: $PROJECT_DIR"
+          echo "Android project: $PROJECT_DIR"
           echo "PROJECT_DIR=$PROJECT_DIR" >> "$GITHUB_ENV"
 
       - name: Set up Java 17
@@ -58,36 +62,33 @@ jobs:
         with:
           distribution: temurin
           java-version: '17'
-
-      - name: Set up Python 3.11
-        uses: actions/setup-python@v5
-        with:
-          python-version: '3.11'
+          cache: gradle
 
       - name: Set up Gradle 8.11.1
         uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: '8.11.1'
 
-      - name: Print build tool versions
+      - name: Print build environment
         shell: bash
         run: |
           java -version
           gradle --version
+          test -f "$PROJECT_DIR/app/build.gradle.kts"
           grep -n 'com.android.application' "$PROJECT_DIR/build.gradle.kts"
 
       - name: Build debug APK
         shell: bash
         run: |
           set -euo pipefail
-          gradle -p "$PROJECT_DIR" --no-daemon --no-parallel --max-workers=1 --stacktrace :app:assembleDebug 2>&1 | tee build.log
+          gradle -p "$PROJECT_DIR" --no-daemon --no-parallel --max-workers=1 --stacktrace :app:assembleDebug 2>&1 | tee "$RUNNER_TEMP/nexus-build.log"
 
       - name: Upload build log
         if: always()
         uses: actions/upload-artifact@v4
         with:
           name: NEXUS-HOST-BUILD-LOG
-          path: build.log
+          path: ${{ runner.temp }}/nexus-build.log
           if-no-files-found: warn
           retention-days: 7
 
@@ -97,6 +98,7 @@ jobs:
           set -euo pipefail
           APK="$PROJECT_DIR/app/build/outputs/apk/debug/app-debug.apk"
           test -s "$APK"
+          echo "APK verified: $APK"
           ls -lh "$APK"
 
       - name: Upload APK
