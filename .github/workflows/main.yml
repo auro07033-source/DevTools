@@ -4,54 +4,87 @@ name: NEXUS HOST APK Build
 on:
   workflow_dispatch:
   push:
-    branches: [main, master]
+    branches:
+      - main
+      - master
 
 permissions:
   contents: read
 
 jobs:
   build:
+    name: Build NEXUS HOST APK
     runs-on: ubuntu-latest
 
     steps:
-      - name: Checkout
+      - name: Checkout Repository
         uses: actions/checkout@v4
 
-      - name: Extract Project ZIP
+      - name: Extract Android Project
         run: |
           mkdir -p project
-          if [ -f NEXUS_HOST_Android_Project.zip ]; then
-            unzip -o NEXUS_HOST_Android_Project.zip -d project
-          else
-            echo "NEXUS_HOST_Android_Project.zip bulunamadi!"
+
+          if [ ! -f NEXUS_HOST_Android_Project.zip ]; then
+            echo "HATA: NEXUS_HOST_Android_Project.zip bulunamadi!"
             exit 1
           fi
+
+          unzip -o NEXUS_HOST_Android_Project.zip -d project
 
       - name: Find Gradle Project
         run: |
           SETTINGS=$(find project -name settings.gradle.kts -print -quit)
+
           if [ -z "$SETTINGS" ]; then
-            echo "settings.gradle.kts bulunamadi!"
-            find project -maxdepth 4 -type f
+            echo "HATA: settings.gradle.kts bulunamadi!"
+            find project -maxdepth 5 -type f
             exit 1
           fi
-          echo "PROJECT_DIR=$(dirname "$SETTINGS")" >> "$GITHUB_ENV"
 
-      - name: Setup Java
+          PROJECT_DIR=$(dirname "$SETTINGS")
+          echo "PROJECT_DIR=$PROJECT_DIR" >> "$GITHUB_ENV"
+
+          echo "Android proje dizini: $PROJECT_DIR"
+          ls -la "$PROJECT_DIR"
+
+      - name: Setup Java 17
         uses: actions/setup-java@v4
         with:
           distribution: temurin
           java-version: '17'
 
+      - name: Setup Python 3.11
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+
+      - name: Verify Python
+        run: |
+          python --version
+          python3.11 --version
+
       - name: Setup Gradle
         uses: gradle/actions/setup-gradle@v4
 
-      - name: Build APK
-        run: gradle -p "$PROJECT_DIR" --no-daemon :app:assembleDebug
+      - name: Build Android APK
+        run: |
+          gradle -p "$PROJECT_DIR" --no-daemon :app:assembleDebug
 
-      - name: Upload APK
+      - name: Verify APK
+        run: |
+          APK="$PROJECT_DIR/app/build/outputs/apk/debug/app-debug.apk"
+
+          if [ ! -s "$APK" ]; then
+            echo "HATA: APK dosyasi olusturulamadi!"
+            exit 1
+          fi
+
+          ls -lh "$APK"
+
+      - name: Upload NEXUS HOST APK
         uses: actions/upload-artifact@v4
         with:
           name: NEXUS-HOST-APK
           path: project/**/app/build/outputs/apk/debug/app-debug.apk
           if-no-files-found: error
+          retention-days: 14
