@@ -1,9 +1,10 @@
+
 name: NEXUS HOST APK Build
 
 on:
+  workflow_dispatch:
   push:
     branches: [main, master]
-  workflow_dispatch:
 
 permissions:
   contents: read
@@ -11,29 +12,46 @@ permissions:
 jobs:
   build:
     runs-on: ubuntu-latest
+
     steps:
       - name: Checkout
         uses: actions/checkout@v4
 
-      - name: Set up JDK 17
+      - name: Extract Project ZIP
+        run: |
+          mkdir -p project
+          if [ -f NEXUS_HOST_Android_Project.zip ]; then
+            unzip -o NEXUS_HOST_Android_Project.zip -d project
+          else
+            echo "NEXUS_HOST_Android_Project.zip bulunamadi!"
+            exit 1
+          fi
+
+      - name: Find Gradle Project
+        run: |
+          SETTINGS=$(find project -name settings.gradle.kts -print -quit)
+          if [ -z "$SETTINGS" ]; then
+            echo "settings.gradle.kts bulunamadi!"
+            find project -maxdepth 4 -type f
+            exit 1
+          fi
+          echo "PROJECT_DIR=$(dirname "$SETTINGS")" >> "$GITHUB_ENV"
+
+      - name: Setup Java
         uses: actions/setup-java@v4
         with:
           distribution: temurin
           java-version: '17'
 
-      - name: Set up Gradle
+      - name: Setup Gradle
         uses: gradle/actions/setup-gradle@v4
 
-      - name: Build debug APK
-        run: gradle --no-daemon :app:assembleDebug
-
-      - name: Verify APK
-        run: test -s app/build/outputs/apk/debug/app-debug.apk
+      - name: Build APK
+        run: gradle -p "$PROJECT_DIR" --no-daemon :app:assembleDebug
 
       - name: Upload APK
         uses: actions/upload-artifact@v4
         with:
           name: NEXUS-HOST-APK
-          path: app/build/outputs/apk/debug/app-debug.apk
+          path: project/**/app/build/outputs/apk/debug/app-debug.apk
           if-no-files-found: error
-          retention-days: 14
