@@ -23,9 +23,9 @@ jobs:
           set -euo pipefail
 
           find_settings() {
-            find "$1" -type f \\
-              \( -name settings.gradle.kts -o -name settings.gradle \) \\
-              -not -path '*/.git/*' -not -path '*/.gradle/*' \\
+            find "$1" -type f \
+              \( -name settings.gradle.kts -o -name settings.gradle \) \
+              -not -path '*/.git/*' -not -path '*/.gradle/*' \
               -print -quit 2>/dev/null || true
           }
 
