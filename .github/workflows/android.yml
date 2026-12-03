@@ -13,7 +13,7 @@ permissions:
 
 jobs:
   build:
-    name: Build Android APK
+    name: Build TG SPAM PRO APK
     runs-on: ubuntu-latest
 
     steps:
@@ -26,17 +26,18 @@ jobs:
           distribution: temurin
           java-version: '17'
 
-      - name: Locate and extract ZIP
+      - name: Extract project ZIP
         shell: bash
         run: |
           set -euo pipefail
 
           ZIP_FILE="$(find "$GITHUB_WORKSPACE" \
-            -maxdepth 1 -type f -iname 'TG-SPAM-PRO.zip' \
+            -maxdepth 1 -type f \
+            -iname 'TG-SPAM-PRO.zip' \
             -print -quit)"
 
           if [ -z "$ZIP_FILE" ]; then
-            echo "HATA: TG-SPAM-PRO.zip bulunamadı!"
+            echo "ERROR: TG-SPAM-PRO.zip bulunamadı."
             ls -la "$GITHUB_WORKSPACE"
             exit 1
           fi
@@ -46,11 +47,9 @@ jobs:
           unzip -o "$ZIP_FILE" \
             -d "$GITHUB_WORKSPACE/.github-build-src"
 
-          echo "ZIP içeriği çıkartıldı."
-          find "$GITHUB_WORKSPACE/.github-build-src" \
-            -maxdepth 4 -type f | sort
+          echo "ZIP başarıyla açıldı."
 
-      - name: Locate Android Gradle project
+      - name: Locate Android project
         shell: bash
         run: |
           set -euo pipefail
@@ -62,8 +61,7 @@ jobs:
             candidate="${file%/*}"
 
             if { [ -f "$candidate/app/build.gradle" ] || \
-                 [ -f "$candidate/app/build.gradle.kts" ]; } && \
-               { [ -f "$file" ]; }; then
+                 [ -f "$candidate/app/build.gradle.kts" ]; }; then
               PROJECT_DIR="$candidate"
               break
             fi
@@ -74,26 +72,50 @@ jobs:
           )
 
           if [ -z "$PROJECT_DIR" ]; then
-            echo "HATA: ZIP içinde Android Gradle projesi bulunamadı!"
-            echo "ZIP içindeki dosyaları kontrol et."
+            echo "ERROR: Gradle proje dosyaları ZIP içinde bulunamadı."
+            find "$SEARCH_DIR" -maxdepth 5 -type f | sort
             exit 1
           fi
 
           PROJECT_DIR="$(realpath "$PROJECT_DIR")"
+
           echo "ANDROID_PROJECT_DIR=$PROJECT_DIR" >> "$GITHUB_ENV"
 
           echo "Proje bulundu: $PROJECT_DIR"
 
-      - name: Set up Android SDK
-        uses: android-actions/setup-android@v3
-        with:
-          packages: |
-            platforms;android-35
-            build-tools;35.0.0
-            platform-tools
+      - name: Install Android SDK
+        shell: bash
+        run: |
+          set -euo pipefail
 
-      - name: Set up Gradle
+          SDK_ROOT="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
+
+          if [ ! -d "$SDK_ROOT/cmdline-tools" ]; then
+            echo "ERROR: Android SDK cmdline-tools bulunamadı."
+            exit 1
+          fi
+
+          SDKMANAGER="$(find "$SDK_ROOT/cmdline-tools" \
+            -type f -name sdkmanager -print -quit)"
+
+          if [ -z "$SDKMANAGER" ]; then
+            echo "ERROR: sdkmanager bulunamadı."
+            exit 1
+          fi
+
+          echo "SDK Manager: $SDKMANAGER"
+
+          yes | "$SDKMANAGER" --licenses || true
+
+          "$SDKMANAGER" --install \
+            "platforms;android-35" \
+            "build-tools;35.0.0" \
+            "platform-tools"
+
+      - name: Set up Gradle 8.9
         uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.9'
 
       - name: Build Debug APK
         shell: bash
@@ -102,7 +124,9 @@ jobs:
 
           cd "$ANDROID_PROJECT_DIR"
 
-          echo "Gradle dizini: $(pwd)"
+          echo "Gradle proje dizini: $(pwd)"
+          echo "Gradle sürümü:"
+          gradle --version
 
           gradle --no-daemon assembleDebug
 
@@ -114,7 +138,8 @@ jobs:
           APK="$ANDROID_PROJECT_DIR/app/build/outputs/apk/debug/app-debug.apk"
 
           if [ ! -f "$APK" ]; then
-            echo "HATA: APK bulunamadı!"
+            echo "ERROR: APK dosyası oluşturulamadı."
+            echo "Bulunan APK dosyaları:"
             find "$ANDROID_PROJECT_DIR" -type f -name "*.apk" -print
             exit 1
           fi
@@ -124,7 +149,7 @@ jobs:
           cp "$APK" \
             "$GITHUB_WORKSPACE/artifact/TG-SPAM-PRO-debug.apk"
 
-          echo "APK başarıyla hazırlandı."
+          echo "APK hazır."
 
       - name: Upload APK
         uses: actions/upload-artifact@v4
