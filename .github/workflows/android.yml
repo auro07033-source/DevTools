@@ -1,5 +1,5 @@
 
-name: Android APK Build
+name: TG SPAM PRO - Android APK
 
 on:
   workflow_dispatch:
@@ -13,49 +13,76 @@ permissions:
 
 jobs:
   build:
-    name: Build TG SPAM PRO APK
+    name: Build Android APK
     runs-on: ubuntu-latest
 
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Set up JDK 17
+      - name: Set up Java 17
         uses: actions/setup-java@v4
         with:
           distribution: temurin
           java-version: '17'
 
-      - name: Locate Android project
+      - name: Locate and extract ZIP
         shell: bash
         run: |
           set -euo pipefail
 
+          ZIP_FILE="$(find "$GITHUB_WORKSPACE" \
+            -maxdepth 1 -type f -iname 'TG-SPAM-PRO.zip' \
+            -print -quit)"
+
+          if [ -z "$ZIP_FILE" ]; then
+            echo "HATA: TG-SPAM-PRO.zip bulunamadı!"
+            ls -la "$GITHUB_WORKSPACE"
+            exit 1
+          fi
+
+          mkdir -p "$GITHUB_WORKSPACE/.github-build-src"
+
+          unzip -o "$ZIP_FILE" \
+            -d "$GITHUB_WORKSPACE/.github-build-src"
+
+          echo "ZIP içeriği çıkartıldı."
+          find "$GITHUB_WORKSPACE/.github-build-src" \
+            -maxdepth 4 -type f | sort
+
+      - name: Locate Android Gradle project
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          SEARCH_DIR="$GITHUB_WORKSPACE/.github-build-src"
           PROJECT_DIR=""
 
           while IFS= read -r -d '' file; do
             candidate="${file%/*}"
 
-            if [ -f "$candidate/app/build.gradle" ] || \
-               [ -f "$candidate/app/build.gradle.kts" ]; then
+            if { [ -f "$candidate/app/build.gradle" ] || \
+                 [ -f "$candidate/app/build.gradle.kts" ]; } && \
+               { [ -f "$file" ]; }; then
               PROJECT_DIR="$candidate"
               break
             fi
           done < <(
-            find . -type f \
+            find "$SEARCH_DIR" -type f \
               \( -name settings.gradle -o -name settings.gradle.kts \) \
-              -not -path './.git/*' -print0
+              -print0
           )
 
           if [ -z "$PROJECT_DIR" ]; then
-            echo "HATA: Android Gradle projesi bulunamadı."
-            find . -maxdepth 5 -type f | sort
+            echo "HATA: ZIP içinde Android Gradle projesi bulunamadı!"
+            echo "ZIP içindeki dosyaları kontrol et."
             exit 1
           fi
 
           PROJECT_DIR="$(realpath "$PROJECT_DIR")"
           echo "ANDROID_PROJECT_DIR=$PROJECT_DIR" >> "$GITHUB_ENV"
-          echo "Proje dizini: $PROJECT_DIR"
+
+          echo "Proje bulundu: $PROJECT_DIR"
 
       - name: Set up Android SDK
         uses: android-actions/setup-android@v3
@@ -72,7 +99,11 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
+
           cd "$ANDROID_PROJECT_DIR"
+
+          echo "Gradle dizini: $(pwd)"
+
           gradle --no-daemon assembleDebug
 
       - name: Prepare APK
@@ -83,13 +114,17 @@ jobs:
           APK="$ANDROID_PROJECT_DIR/app/build/outputs/apk/debug/app-debug.apk"
 
           if [ ! -f "$APK" ]; then
-            echo "HATA: APK oluşturulamadı."
+            echo "HATA: APK bulunamadı!"
             find "$ANDROID_PROJECT_DIR" -type f -name "*.apk" -print
             exit 1
           fi
 
           mkdir -p "$GITHUB_WORKSPACE/artifact"
-          cp "$APK" "$GITHUB_WORKSPACE/artifact/TG-SPAM-PRO-debug.apk"
+
+          cp "$APK" \
+            "$GITHUB_WORKSPACE/artifact/TG-SPAM-PRO-debug.apk"
+
+          echo "APK başarıyla hazırlandı."
 
       - name: Upload APK
         uses: actions/upload-artifact@v4
@@ -97,3 +132,4 @@ jobs:
           name: TG-SPAM-PRO-debug
           path: artifact/TG-SPAM-PRO-debug.apk
           if-no-files-found: error
+          compression-level: 6
