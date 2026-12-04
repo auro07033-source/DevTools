@@ -60,7 +60,7 @@ jobs:
 
       - uses: gradle/actions/setup-gradle@v4
         with:
-          gradle-version: '8.4'
+          gradle-version: '8.7'
 
       - name: Configure Flutter SDK path
         shell: bash
@@ -70,7 +70,7 @@ jobs:
 
       - name: Generate Gradle wrapper
         working-directory: ${{ env.PROJECT_DIR }}/android
-        run: gradle wrapper --gradle-version 8.4
+        run: gradle wrapper --gradle-version 8.7
 
       - name: Get Flutter packages
         working-directory: ${{ env.PROJECT_DIR }}
