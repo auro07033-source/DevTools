@@ -1,37 +1,96 @@
 name: FOREX GPT Android APK
+
 on:
   workflow_dispatch:
   push:
     branches: [main, master]
+
 permissions:
   contents: read
+
 jobs:
   build:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Locate or extract Flutter project
+        id: project
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          PUBSPEC="$(find . -name pubspec.yaml -not -path './.git/*' -not -path '*/.dart_tool/*' -print -quit || true)"
+
+          if [ -z "$PUBSPEC" ]; then
+            ZIP_FILE="$(find . -maxdepth 3 -type f -iname '*.zip' -print -quit || true)"
+            if [ -z "$ZIP_FILE" ]; then
+              echo "::error::pubspec.yaml and project ZIP were not found. Upload the project files or its ZIP to the repository."
+              exit 1
+            fi
+            mkdir -p .ci_extracted
+            unzip -oq "$ZIP_FILE" -d .ci_extracted
+            PUBSPEC="$(find .ci_extracted -name pubspec.yaml -not -path '*/.dart_tool/*' -print -quit || true)"
+          fi
+
+          if [ -z "$PUBSPEC" ]; then
+            echo "::error::Could not find pubspec.yaml after extracting the ZIP."
+            exit 1
+          fi
+
+          PROJECT_DIR="$(dirname "$PUBSPEC")"
+          if [ ! -d "$PROJECT_DIR/android" ]; then
+            echo "::error::Flutter project found at '$PROJECT_DIR' but its android/ folder is missing."
+            exit 1
+          fi
+
+          echo "PROJECT_DIR=$PROJECT_DIR" >> "$GITHUB_ENV"
+          echo "Flutter project detected: $PROJECT_DIR"
+
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
           java-version: '17'
+
       - uses: subosito/flutter-action@v2
         with:
           channel: stable
           cache: true
+
       - uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: '8.4'
-      - name: Prepare Flutter Android settings
-        run: echo "flutter.sdk=$FLUTTER_ROOT" > android/local.properties
+
+      - name: Configure Flutter SDK path
+        shell: bash
+        run: |
+          mkdir -p "$PROJECT_DIR/android"
+          printf 'flutter.sdk=%s\n' "$FLUTTER_ROOT" > "$PROJECT_DIR/android/local.properties"
+
       - name: Generate Gradle wrapper
-        working-directory: android
+        working-directory: ${{ env.PROJECT_DIR }}/android
         run: gradle wrapper --gradle-version 8.4
-      - run: flutter pub get
-      - run: flutter analyze
-      - run: flutter test
-      - run: flutter build apk --release
-      - uses: actions/upload-artifact@v4
+
+      - name: Get Flutter packages
+        working-directory: ${{ env.PROJECT_DIR }}
+        run: flutter pub get
+
+      - name: Analyze source
+        working-directory: ${{ env.PROJECT_DIR }}
+        run: flutter analyze
+
+      - name: Run tests
+        working-directory: ${{ env.PROJECT_DIR }}
+        run: flutter test
+
+      - name: Build release APK
+        working-directory: ${{ env.PROJECT_DIR }}
+        run: flutter build apk --release
+
+      - name: Upload APK
+        uses: actions/upload-artifact@v4
         with:
           name: FOREX-GPT-3.2-APK
-          path: build/app/outputs/flutter-apk/app-release.apk
+          path: ${{ env.PROJECT_DIR }}/build/app/outputs/flutter-apk/app-release.apk
           if-no-files-found: error
