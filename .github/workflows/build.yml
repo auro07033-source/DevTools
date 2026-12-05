@@ -11,6 +11,7 @@ permissions:
 jobs:
   build:
     runs-on: ubuntu-latest
+    timeout-minutes: 45
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
@@ -21,56 +22,69 @@ jobs:
         run: |
           set -euo pipefail
 
-          PUBSPEC="$(find . -name pubspec.yaml -not -path './.git/*' -not -path '*/.dart_tool/*' -print -quit || true)"
+          PUBSPEC="$(find . -name pubspec.yaml -not -path './.git/*' -not -path '*/.dart_tool/*' -not -path '*/build/*' -print -quit || true)"
 
           if [ -z "$PUBSPEC" ]; then
-            ZIP_FILE="$(find . -maxdepth 3 -type f -iname '*.zip' -print -quit || true)"
+            ZIP_FILE="$(find . -maxdepth 3 -type f -iname '*.zip' -not -path './.git/*' -print -quit || true)"
             if [ -z "$ZIP_FILE" ]; then
-              echo "::error::pubspec.yaml and project ZIP were not found. Upload the project files or its ZIP to the repository."
+              echo "::error::pubspec.yaml bulunamadı. Proje dosyalarını depo köküne yükleyin veya proje ZIP dosyasını ekleyin."
               exit 1
             fi
             mkdir -p .ci_extracted
             unzip -oq "$ZIP_FILE" -d .ci_extracted
-            PUBSPEC="$(find .ci_extracted -name pubspec.yaml -not -path '*/.dart_tool/*' -print -quit || true)"
+            PUBSPEC="$(find .ci_extracted -name pubspec.yaml -not -path '*/.dart_tool/*' -not -path '*/build/*' -print -quit || true)"
           fi
 
           if [ -z "$PUBSPEC" ]; then
-            echo "::error::Could not find pubspec.yaml after extracting the ZIP."
+            echo "::error::ZIP açıldı ancak pubspec.yaml bulunamadı."
             exit 1
           fi
 
           PROJECT_DIR="$(dirname "$PUBSPEC")"
-          if [ ! -d "$PROJECT_DIR/android" ]; then
-            echo "::error::Flutter project found at '$PROJECT_DIR' but its android/ folder is missing."
+          if [ ! -f "$PROJECT_DIR/android/settings.gradle" ] || [ ! -f "$PROJECT_DIR/android/app/build.gradle" ]; then
+            echo "::error::Flutter projesi bulundu ancak Android Gradle dosyaları eksik: $PROJECT_DIR"
             exit 1
           fi
 
           echo "PROJECT_DIR=$PROJECT_DIR" >> "$GITHUB_ENV"
           echo "Flutter project detected: $PROJECT_DIR"
 
-      - uses: actions/setup-java@v4
+      - name: Set up Java
+        uses: actions/setup-java@v4
         with:
           distribution: temurin
           java-version: '17'
 
-      - uses: subosito/flutter-action@v2
+      - name: Set up Flutter
+        uses: subosito/flutter-action@v2
         with:
+          flutter-version: '3.50.1'
           channel: stable
           cache: true
 
-      - uses: gradle/actions/setup-gradle@v4
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: '9.3.1'
+
+      - name: Validate Android toolchain configuration
+        working-directory: ${{ env.PROJECT_DIR }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          grep -q 'com.android.application.*9.1.1' android/settings.gradle
+          ! grep -Eq 'kotlin-android|org.jetbrains.kotlin.android' android/app/build.gradle
+          grep -q 'android.builtInKotlin=false' android/gradle.properties
+          echo "Flutter 3.50.1 / AGP 9.1.1 / Gradle 9.3.1 / Java 17"
 
       - name: Configure Flutter SDK path
         shell: bash
         run: |
-          mkdir -p "$PROJECT_DIR/android"
           printf 'flutter.sdk=%s\n' "$FLUTTER_ROOT" > "$PROJECT_DIR/android/local.properties"
 
       - name: Generate Gradle wrapper
         working-directory: ${{ env.PROJECT_DIR }}/android
-        run: gradle wrapper --gradle-version 9.3.1
+        run: gradle wrapper --gradle-version 9.3.1 --distribution-type all
 
       - name: Get Flutter packages
         working-directory: ${{ env.PROJECT_DIR }}
@@ -87,6 +101,16 @@ jobs:
       - name: Build release APK
         working-directory: ${{ env.PROJECT_DIR }}
         run: flutter build apk --release
+
+      - name: Verify APK output
+        working-directory: ${{ env.PROJECT_DIR }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          APK="build/app/outputs/flutter-apk/app-release.apk"
+          test -s "$APK"
+          ls -lh "$APK"
+          sha256sum "$APK"
 
       - name: Upload APK
         uses: actions/upload-artifact@v4
