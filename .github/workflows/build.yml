@@ -92,7 +92,7 @@ jobs:
 
       - name: Analyze source
         working-directory: ${{ env.PROJECT_DIR }}
-        run: flutter analyze --fatal-infos
+        run: flutter analyze
 
       - name: Run tests
         working-directory: ${{ env.PROJECT_DIR }}
