@@ -1,39 +1,81 @@
 name: TG BOT MANAGER APK
+
 on:
   push:
-    branches: [ "main", "master" ]
+    branches: ["main", "master"]
   workflow_dispatch:
+
 permissions:
   contents: write
+
 jobs:
   build:
     name: Build and publish APK
     runs-on: ubuntu-latest
     steps:
-      - name: Checkout
+      - name: Checkout repository
         uses: actions/checkout@v4
+
       - name: Set up JDK 17
         uses: actions/setup-java@v4
         with:
           distribution: temurin
           java-version: "17"
+
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: "8.11.1"
-      - name: Build debug APK
-        run: gradle --no-daemon :app:assembleDebug
-      - name: Prepare APK
+
+      # Works whether the project files are at repository root or uploaded as a ZIP.
+      - name: Locate or extract Android project
+        shell: bash
         run: |
+          set -euo pipefail
+          if [[ -f "settings.gradle.kts" || -f "settings.gradle" ]]; then
+            echo "PROJECT_DIR=$GITHUB_WORKSPACE" >> "$GITHUB_ENV"
+            echo "Gradle project found at repository root."
+            exit 0
+          fi
+          ZIP_FILE="$(find "$GITHUB_WORKSPACE" -maxdepth 4 -type f -iname '*.zip' -print -quit)"
+          if [[ -z "$ZIP_FILE" ]]; then
+            echo "::error::No Gradle project or ZIP found. Upload extracted project files or TG_BOT_MANAGER_Android_Project.zip."
+            find "$GITHUB_WORKSPACE" -maxdepth 4 -type f | sort
+            exit 1
+          fi
+          mkdir -p "$RUNNER_TEMP/tg-project"
+          echo "Extracting $ZIP_FILE"
+          unzip -q "$ZIP_FILE" -d "$RUNNER_TEMP/tg-project"
+          SETTINGS_FILE="$(find "$RUNNER_TEMP/tg-project" -type f             \( -name 'settings.gradle.kts' -o -name 'settings.gradle' \) -print -quit)"
+          if [[ -z "$SETTINGS_FILE" ]]; then
+            echo "::error::No settings.gradle(.kts) found inside ZIP."
+            find "$RUNNER_TEMP/tg-project" -maxdepth 5 -type f | sort
+            exit 1
+          fi
+          PROJECT_DIR="$(dirname "$SETTINGS_FILE")"
+          echo "PROJECT_DIR=$PROJECT_DIR" >> "$GITHUB_ENV"
+          echo "Gradle project found at $PROJECT_DIR"
+
+      - name: Build debug APK
+        run: gradle -p "$PROJECT_DIR" --no-daemon :app:assembleDebug
+
+      - name: Prepare APK
+        shell: bash
+        run: |
+          set -euo pipefail
+          APK_SOURCE="$PROJECT_DIR/app/build/outputs/apk/debug/app-debug.apk"
+          test -f "$APK_SOURCE"
           mkdir -p release
-          cp app/build/outputs/apk/debug/app-debug.apk release/TG-BOT-MANAGER.apk
-      - name: Upload workflow artifact
+          cp "$APK_SOURCE" release/TG-BOT-MANAGER.apk
+
+      - name: Upload APK artifact
         uses: actions/upload-artifact@v4
         with:
           name: TG-BOT-MANAGER-APK
           path: release/TG-BOT-MANAGER.apk
           if-no-files-found: error
           retention-days: 30
+
       - name: Publish GitHub Release
         uses: softprops/action-gh-release@v2
         with:
