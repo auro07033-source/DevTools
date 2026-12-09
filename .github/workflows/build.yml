@@ -26,17 +26,43 @@ jobs:
         with:
           gradle-version: '8.11.1'
 
-      - name: Build debug APK
-        run: gradle --no-daemon --stacktrace :app:assembleDebug
-
-      - name: Package APK as ZIP
+      - name: Locate Gradle project
+        id: project
+        shell: bash
         run: |
-          mkdir -p release
-          cp app/build/outputs/apk/debug/app-debug.apk release/TG-BOT-MANAGER-debug.apk
-          cd release
-          zip -9 TG-BOT-MANAGER-APK.zip TG-BOT-MANAGER-debug.apk
+          set -euo pipefail
+          SETTINGS_FILE="$(find . -type f \( -name settings.gradle.kts -o -name settings.gradle \) -not -path '*/.gradle/*' -not -path '*/build/*' -print -quit)"
+          if [ -z "$SETTINGS_FILE" ]; then
+            echo 'ERROR: settings.gradle.kts/settings.gradle not found.'
+            echo 'Repository root contents:'
+            ls -la
+            echo 'Files (first 200):'
+            find . -maxdepth 5 -type f | sort | head -200
+            exit 1
+          fi
+          PROJECT_DIR="$(dirname "$SETTINGS_FILE")"
+          echo "project_dir=$PROJECT_DIR" >> "$GITHUB_OUTPUT"
+          echo "Gradle project: $PROJECT_DIR"
+          test -f "$PROJECT_DIR/build.gradle.kts" -o -f "$PROJECT_DIR/build.gradle"
+          test -d "$PROJECT_DIR/app"
 
-      - name: Upload APK and ZIP artifacts
+      - name: Build debug APK
+        shell: bash
+        run: |
+          set -euo pipefail
+          gradle --no-daemon --stacktrace -p "${{ steps.project.outputs.project_dir }}" :app:assembleDebug
+
+      - name: Package APK
+        shell: bash
+        run: |
+          set -euo pipefail
+          APK="${{ steps.project.outputs.project_dir }}/app/build/outputs/apk/debug/app-debug.apk"
+          test -f "$APK"
+          mkdir -p release
+          cp "$APK" release/TG-BOT-MANAGER-debug.apk
+          (cd release && zip -9 TG-BOT-MANAGER-APK.zip TG-BOT-MANAGER-debug.apk)
+
+      - name: Upload APK and ZIP
         uses: actions/upload-artifact@v4
         with:
           name: TG-BOT-MANAGER-OUTPUTS
@@ -45,14 +71,3 @@ jobs:
             release/TG-BOT-MANAGER-APK.zip
           if-no-files-found: error
           compression-level: 0
-
-      - name: Publish GitHub Release
-        if: github.event_name == 'push' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/master')
-        uses: softprops/action-gh-release@v2
-        with:
-          tag_name: build-${{ github.run_number }}
-          name: TG BOT MANAGER Build ${{ github.run_number }}
-          files: |
-            release/TG-BOT-MANAGER-debug.apk
-            release/TG-BOT-MANAGER-APK.zip
-          generate_release_notes: true
