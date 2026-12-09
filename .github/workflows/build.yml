@@ -1,4 +1,4 @@
-name: TG BOT MANAGER APK Build
+name: TG BOT MANAGER APK
 
 on:
   push:
@@ -10,10 +10,9 @@ permissions:
 
 jobs:
   build:
-    name: Build Android APK
     runs-on: ubuntu-latest
     steps:
-      - name: Checkout repository
+      - name: Checkout
         uses: actions/checkout@v4
 
       - name: Set up JDK 17
@@ -25,66 +24,35 @@ jobs:
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@v4
         with:
-          gradle-version: '8.11.1'
-
-      - name: Locate Android Gradle project
-        id: project
-        shell: bash
-        run: |
-          set -euo pipefail
-          ROOT="$GITHUB_WORKSPACE"
-          PROJECT_DIR=""
-
-          if [[ -f "$ROOT/settings.gradle.kts" || -f "$ROOT/settings.gradle" ]]; then
-            PROJECT_DIR="$ROOT"
-          else
-            ZIP_FILE="$(find "$ROOT" -maxdepth 4 -type f -iname '*.zip' ! -path '*/.git/*' | head -n 1 || true)"
-            if [[ -z "$ZIP_FILE" ]]; then
-              echo "::error::No Gradle project or ZIP archive found. Upload the project ZIP or extract its contents into the repository."
-              find "$ROOT" -maxdepth 3 -type f | sort | head -200
-              exit 1
-            fi
-
-            echo "Using archive: $ZIP_FILE"
-            EXTRACT_DIR="$RUNNER_TEMP/tg_bot_manager_project"
-            mkdir -p "$EXTRACT_DIR"
-            unzip -q "$ZIP_FILE" -d "$EXTRACT_DIR"
-
-            SETTINGS_FILE="$(find "$EXTRACT_DIR" -type f \( -name settings.gradle.kts -o -name settings.gradle \) -print -quit)"
-            if [[ -z "$SETTINGS_FILE" ]]; then
-              echo "::error::ZIP extracted, but settings.gradle(.kts) was not found."
-              find "$EXTRACT_DIR" -maxdepth 5 -type f | sort | head -200
-              exit 1
-            fi
-            PROJECT_DIR="$(dirname "$SETTINGS_FILE")"
-          fi
-
-          if [[ ! -f "$PROJECT_DIR/app/build.gradle.kts" && ! -f "$PROJECT_DIR/app/build.gradle" ]]; then
-            echo "::error::app/build.gradle(.kts) is missing under $PROJECT_DIR"
-            find "$PROJECT_DIR" -maxdepth 4 -type f | sort | head -200
-            exit 1
-          fi
-
-          echo "project_dir=$PROJECT_DIR" >> "$GITHUB_OUTPUT"
-          echo "Android project root: $PROJECT_DIR"
+          gradle-version: '8.9'
 
       - name: Build debug APK
-        env:
-          PROJECT_DIR: ${{ steps.project.outputs.project_dir }}
-        run: gradle -p "$PROJECT_DIR" --no-daemon :app:assembleDebug
+        run: gradle --no-daemon --stacktrace :app:assembleDebug
 
-      - name: Upload APK artifact
+      - name: Package APK as ZIP
+        run: |
+          mkdir -p release
+          cp app/build/outputs/apk/debug/app-debug.apk release/TG-BOT-MANAGER-debug.apk
+          cd release
+          zip -9 TG-BOT-MANAGER-APK.zip TG-BOT-MANAGER-debug.apk
+
+      - name: Upload APK and ZIP artifacts
         uses: actions/upload-artifact@v4
         with:
-          name: TG-BOT-MANAGER-APK
-          path: ${{ steps.project.outputs.project_dir }}/app/build/outputs/apk/debug/app-debug.apk
+          name: TG-BOT-MANAGER-OUTPUTS
+          path: |
+            release/TG-BOT-MANAGER-debug.apk
+            release/TG-BOT-MANAGER-APK.zip
           if-no-files-found: error
-          retention-days: 14
+          compression-level: 0
 
       - name: Publish GitHub Release
+        if: github.event_name == 'push' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/master')
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: tg-bot-manager-build-${{ github.run_number }}
+          tag_name: build-${{ github.run_number }}
           name: TG BOT MANAGER Build ${{ github.run_number }}
-          files: ${{ steps.project.outputs.project_dir }}/app/build/outputs/apk/debug/app-debug.apk
+          files: |
+            release/TG-BOT-MANAGER-debug.apk
+            release/TG-BOT-MANAGER-APK.zip
           generate_release_notes: true
