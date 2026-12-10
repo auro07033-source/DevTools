@@ -1,3 +1,4 @@
+
 name: Android APK Build
 
 on:
@@ -12,6 +13,7 @@ permissions:
 jobs:
   build:
     runs-on: ubuntu-latest
+
     steps:
       - name: Checkout source
         uses: actions/checkout@v5
@@ -32,16 +34,11 @@ jobs:
         run: |
           set -euo pipefail
 
-          SETTINGS_FILE="$(find . -type f \\
-            \\( -name settings.gradle.kts -o -name settings.gradle \\) \\
-            -not -path './.git/*' \\
-            -not -path '*/.gradle/*' \\
-            -not -path '*/build/*' \\
-            -print -quit || true)"
+          SETTINGS_FILE="$(find . -type f \( -name 'settings.gradle.kts' -o -name 'settings.gradle' \) -not -path './.git/*' -not -path '*/.gradle/*' -not -path '*/build/*' -print -quit || true)"
 
           if [ -z "$SETTINGS_FILE" ]; then
-            ZIP_FILE="$(find . -maxdepth 4 -type f -iname '*.zip' \\
-              -not -path './.git/*' -print -quit || true)"
+            ZIP_FILE="$(find . -maxdepth 4 -type f -iname '*.zip' -not -path './.git/*' -print -quit || true)"
+
             if [ -z "$ZIP_FILE" ]; then
               echo "ERROR: No Gradle settings file or project ZIP found."
               find . -maxdepth 4 -type f | sort | head -200
@@ -50,21 +47,25 @@ jobs:
 
             mkdir -p .ci_extracted
             unzip -oq "$ZIP_FILE" -d .ci_extracted
-            SETTINGS_FILE="$(find .ci_extracted -type f \\
-              \\( -name settings.gradle.kts -o -name settings.gradle \\) \\
-              -not -path '*/.gradle/*' -not -path '*/build/*' \\
-              -print -quit || true)"
+
+            SETTINGS_FILE="$(find .ci_extracted -type f \( -name 'settings.gradle.kts' -o -name 'settings.gradle' \) -not -path '*/.gradle/*' -not -path '*/build/*' -print -quit || true)"
           fi
 
           if [ -z "$SETTINGS_FILE" ]; then
-            echo "ERROR: settings.gradle(.kts) not found after extraction."
+            echo "ERROR: Gradle settings file not found."
             find . -maxdepth 6 -type f | sort | head -250
             exit 1
           fi
 
           PROJECT_DIR="$(dirname "$SETTINGS_FILE")"
-          echo "Gradle project: $PROJECT_DIR"
-          test -f "$PROJECT_DIR/app/build.gradle.kts" -o -f "$PROJECT_DIR/app/build.gradle"
+
+          echo "Found project: $PROJECT_DIR"
+
+          if [ ! -f "$PROJECT_DIR/app/build.gradle.kts" ] && [ ! -f "$PROJECT_DIR/app/build.gradle" ]; then
+            echo "ERROR: Android app module not found."
+            exit 1
+          fi
+
           echo "PROJECT_DIR=$PROJECT_DIR" >> "$GITHUB_ENV"
 
       - name: Build debug APK
@@ -75,10 +76,17 @@ jobs:
       - name: Prepare APK
         run: |
           set -euo pipefail
+
           APK="$PROJECT_DIR/app/build/outputs/apk/debug/app-debug.apk"
-          test -f "$APK"
+
+          if [ ! -f "$APK" ]; then
+            echo "ERROR: APK file not found: $APK"
+            exit 1
+          fi
+
           mkdir -p release
           cp "$APK" release/Activity-Tracker-Pro-debug.apk
+
           ls -lh release/
 
       - name: Upload APK artifact
