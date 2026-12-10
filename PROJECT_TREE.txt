@@ -1,0 +1,17 @@
+Activity-Tracker-Pro/
+├── .github/workflows/build.yml
+├── app/
+│   ├── build.gradle.kts
+│   └── src/main/
+│       ├── AndroidManifest.xml
+│       ├── java/com/ittizar/activitytracker/
+│       │   ├── ActivityTrackerApp.kt
+│       │   ├── MainActivity.kt
+│       │   ├── data/ (Room Entity, DAO, Database, Repository)
+│       │   ├── di/DatabaseModule.kt
+│       │   ├── tracking/UsageTrackingService.kt
+│       │   └── ui/ (Theme, TrackerViewModel)
+│       └── res/ (vector launcher and notification icons)
+├── build.gradle.kts
+├── gradle.properties
+└── settings.gradle.kts
