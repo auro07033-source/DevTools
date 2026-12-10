@@ -3,8 +3,11 @@ name: Android APK Build
 
 on:
   push:
-    branches: [main, master]
-    tags: ['v*']
+    branches:
+      - main
+      - master
+    tags:
+      - 'v*'
   workflow_dispatch:
 
 permissions:
@@ -12,6 +15,7 @@ permissions:
 
 jobs:
   build:
+    name: Build Android APK
     runs-on: ubuntu-latest
 
     steps:
@@ -29,65 +33,110 @@ jobs:
         with:
           gradle-version: '8.9'
 
+      - name: Install Android SDK
+        uses: android-actions/setup-android@v3
+
       - name: Locate or extract Android project
         shell: bash
         run: |
           set -euo pipefail
 
-          SETTINGS_FILE="$(find . -type f \( -name 'settings.gradle.kts' -o -name 'settings.gradle' \) -not -path './.git/*' -not -path '*/.gradle/*' -not -path '*/build/*' -print -quit || true)"
+          find_project() {
+            local root="$1"
 
-          if [ -z "$SETTINGS_FILE" ]; then
-            ZIP_FILE="$(find . -maxdepth 4 -type f -iname '*.zip' -not -path './.git/*' -print -quit || true)"
+            while IFS= read -r -d '' settings_file; do
+              local project_dir
+              project_dir="$(dirname "$settings_file")"
+
+              if [ -f "$project_dir/app/build.gradle.kts" ] || \
+                 [ -f "$project_dir/app/build.gradle" ]; then
+                printf '%s\n' "$project_dir"
+                return 0
+              fi
+            done < <(
+              find "$root" -type f \
+                \( -name 'settings.gradle.kts' -o -name 'settings.gradle' \) \
+                -not -path '*/.git/*' \
+                -not -path '*/.gradle/*' \
+                -not -path '*/build/*' \
+                -print0
+            )
+
+            return 1
+          }
+
+          PROJECT_DIR="$(find_project . || true)"
+
+          if [ -z "$PROJECT_DIR" ]; then
+            echo "Android project not found in repository root."
+
+            ZIP_FILE="$(find . -maxdepth 5 -type f \
+              -iname '*.zip' \
+              -not -path './.git/*' \
+              -print -quit || true)"
 
             if [ -z "$ZIP_FILE" ]; then
-              echo "ERROR: No Gradle settings file or project ZIP found."
-              find . -maxdepth 4 -type f | sort | head -200
+              echo "ERROR: No Android project or ZIP archive found."
+              find . -maxdepth 5 -type f | sort | head -300
               exit 1
             fi
+
+            echo "Extracting: $ZIP_FILE"
 
             mkdir -p .ci_extracted
             unzip -oq "$ZIP_FILE" -d .ci_extracted
 
-            SETTINGS_FILE="$(find .ci_extracted -type f \( -name 'settings.gradle.kts' -o -name 'settings.gradle' \) -not -path '*/.gradle/*' -not -path '*/build/*' -print -quit || true)"
+            PROJECT_DIR="$(find_project .ci_extracted || true)"
           fi
 
-          if [ -z "$SETTINGS_FILE" ]; then
-            echo "ERROR: Gradle settings file not found."
-            find . -maxdepth 6 -type f | sort | head -250
+          if [ -z "$PROJECT_DIR" ]; then
+            echo "ERROR: Android Gradle project not found."
+            echo "Expected settings.gradle(.kts) and app/build.gradle(.kts)."
+            find . -maxdepth 7 -type f | sort | head -400
             exit 1
           fi
 
-          PROJECT_DIR="$(dirname "$SETTINGS_FILE")"
+          PROJECT_DIR="$(realpath "$PROJECT_DIR")"
 
-          echo "Found project: $PROJECT_DIR"
-
-          if [ ! -f "$PROJECT_DIR/app/build.gradle.kts" ] && [ ! -f "$PROJECT_DIR/app/build.gradle" ]; then
-            echo "ERROR: Android app module not found."
-            exit 1
-          fi
-
+          echo "Android project found: $PROJECT_DIR"
           echo "PROJECT_DIR=$PROJECT_DIR" >> "$GITHUB_ENV"
 
+          echo "Project files:"
+          ls -la "$PROJECT_DIR"
+          ls -la "$PROJECT_DIR/app"
+
       - name: Build debug APK
+        shell: bash
         run: |
           set -euo pipefail
-          gradle --no-daemon --stacktrace -p "$PROJECT_DIR" :app:assembleDebug
 
-      - name: Prepare APK
+          echo "Building project: $PROJECT_DIR"
+
+          gradle \
+            --no-daemon \
+            --stacktrace \
+            -p "$PROJECT_DIR" \
+            :app:assembleDebug
+
+      - name: Verify and prepare APK
+        shell: bash
         run: |
           set -euo pipefail
 
           APK="$PROJECT_DIR/app/build/outputs/apk/debug/app-debug.apk"
 
           if [ ! -f "$APK" ]; then
-            echo "ERROR: APK file not found: $APK"
+            echo "ERROR: APK not found: $APK"
+            find "$PROJECT_DIR" -type f -name '*.apk' -print
             exit 1
           fi
 
           mkdir -p release
+
           cp "$APK" release/Activity-Tracker-Pro-debug.apk
 
-          ls -lh release/
+          echo "APK successfully prepared:"
+          ls -lh release/Activity-Tracker-Pro-debug.apk
 
       - name: Upload APK artifact
         uses: actions/upload-artifact@v4
@@ -95,12 +144,11 @@ jobs:
           name: Activity-Tracker-Pro-APK
           path: release/Activity-Tracker-Pro-debug.apk
           if-no-files-found: error
+          retention-days: 14
 
       - name: Publish GitHub Release
-        if: github.event_name == 'push'
+        if: startsWith(github.ref, 'refs/tags/')
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: ${{ startsWith(github.ref, 'refs/tags/') && github.ref_name || format('build-{0}', github.run_number) }}
-          name: Activity Tracker Pro ${{ startsWith(github.ref, 'refs/tags/') && github.ref_name || format('Build {0}', github.run_number) }}
           files: release/Activity-Tracker-Pro-debug.apk
           generate_release_notes: true
