@@ -28,7 +28,61 @@ jobs:
           distribution: temurin
           java-version: '17'
 
-      - name: Setup Gradle 8.9
+      - name: Find and Extract Android Project
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          mkdir -p .ci_extracted
+
+          PROJECT_SETTINGS=$(find . \
+            -path './.git' -prune -o \
+            -path './.gradle' -prune -o \
+            -name settings.gradle.kts -print -quit)
+
+          if [ -z "$PROJECT_SETTINGS" ]; then
+            echo "Gradle projesi aranıyor..."
+
+            FOUND_ZIP=""
+
+            while IFS= read -r zipfile; do
+              if unzip -Z1 "$zipfile" | grep -q 'settings.gradle.kts$'; then
+                FOUND_ZIP="$zipfile"
+                break
+              fi
+            done < <(find . -maxdepth 3 -type f -name '*.zip')
+
+            if [ -z "$FOUND_ZIP" ]; then
+              echo "HATA: settings.gradle.kts veya proje ZIP dosyası bulunamadı."
+              find . -maxdepth 3 -type f | head -100
+              exit 1
+            fi
+
+            echo "ZIP bulundu: $FOUND_ZIP"
+            unzip -q "$FOUND_ZIP" -d .ci_extracted
+
+            PROJECT_SETTINGS=$(find .ci_extracted \
+              -name settings.gradle.kts -print -quit)
+          fi
+
+          if [ -z "$PROJECT_SETTINGS" ]; then
+            echo "HATA: ZIP içerisinde Gradle projesi bulunamadı."
+            exit 1
+          fi
+
+          PROJECT_DIR=$(dirname "$PROJECT_SETTINGS")
+
+          if [ ! -f "$PROJECT_DIR/app/build.gradle.kts" ]; then
+            echo "HATA: app/build.gradle.kts bulunamadı."
+            exit 1
+          fi
+
+          echo "PROJECT_DIR=$PROJECT_DIR" >> "$GITHUB_ENV"
+
+          echo "Android proje dizini: $PROJECT_DIR"
+          ls -la "$PROJECT_DIR"
+
+      - name: Setup Gradle
         uses: gradle/gradle-build-action@v3
         with:
           gradle-version: '8.9'
@@ -42,11 +96,9 @@ jobs:
             -type f -name sdkmanager | sort -V | tail -n 1)
 
           if [ -z "$SDKMANAGER" ]; then
-            echo "ERROR: sdkmanager bulunamadı."
+            echo "sdkmanager bulunamadı."
             exit 1
           fi
-
-          echo "SDK Manager: $SDKMANAGER"
 
           yes | "$SDKMANAGER" --sdk_root="$ANDROID_HOME" --licenses || true
 
@@ -54,12 +106,16 @@ jobs:
             "platforms;android-35" \
             "build-tools;35.0.0"
 
-      - name: Build APK
-        run: gradle --no-daemon --stacktrace :app:assembleDebug
+      - name: Build Debug APK
+        run: |
+          gradle -p "$PROJECT_DIR" \
+            --no-daemon \
+            --stacktrace \
+            :app:assembleDebug
 
       - name: Upload APK
         uses: actions/upload-artifact@v4
         with:
           name: NEXUS-FTPS-MANAGER-debug
-          path: app/build/outputs/apk/debug/app-debug.apk
+          path: ${{ env.PROJECT_DIR }}/app/build/outputs/apk/debug/app-debug.apk
           if-no-files-found: error
